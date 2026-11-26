@@ -1854,17 +1854,21 @@ export async function resetPassword(userId: number, newPassword: string) {
 
 export async function getMaintenanceStatus() {
   const repository = AppDataSource.getRepository(AppSetting);
-  const maintenanceKey = await repository.findOne({ where: { key: 'maintenance_mode' } });
-  const messageKey = await repository.findOne({ where: { key: 'maintenance_message' } });
+  const [maintenanceKey, messageKey, firstLectureFreeKey] = await Promise.all([
+    repository.findOne({ where: { key: 'maintenance_mode' } }),
+    repository.findOne({ where: { key: 'maintenance_message' } }),
+    repository.findOne({ where: { key: 'first_lecture_free_all_courses' } }),
+  ]);
 
   return {
     maintenance: maintenanceKey ? String(maintenanceKey.value ?? '0') === '1' : false,
+    first_lecture_free: firstLectureFreeKey ? String(firstLectureFreeKey.value ?? '0') === '1' : true,
     message: messageKey?.value ?? 'التطبيق قيد الصيانة حاليًا',
     updated_at: maintenanceKey?.updatedAt ?? null,
   };
 }
 
-export async function setMaintenanceStatus(input: { enabled: boolean; message?: string | null }) {
+export async function setMaintenanceStatus(input: { enabled: boolean; message?: string | null; first_lecture_free?: boolean }) {
   const repository = AppDataSource.getRepository(AppSetting);
 
   const maintenanceMode = await repository.findOne({ where: { key: 'maintenance_mode' } });
@@ -1894,6 +1898,19 @@ export async function setMaintenanceStatus(input: { enabled: boolean; message?: 
         value: finalMessage,
       }),
     );
+  }
+
+  if (input.first_lecture_free !== undefined) {
+    const firstLectureFree = await repository.findOne({ where: { key: 'first_lecture_free_all_courses' } });
+    if (firstLectureFree) {
+      firstLectureFree.value = input.first_lecture_free ? '1' : '0';
+      await repository.save(firstLectureFree);
+    } else {
+      await repository.save(repository.create({
+        key: 'first_lecture_free_all_courses',
+        value: input.first_lecture_free ? '1' : '0',
+      }));
+    }
   }
 
   return getMaintenanceStatus();
@@ -2057,4 +2074,48 @@ export async function teachersStats(from?: string, to?: string) {
 
 export async function teacherPayoutHistory(teacherId: number) {
   return listTeacherPayouts(teacherId);
+}
+
+export async function deleteStudentByAdmin(userId: number) {
+  const repository = AppDataSource.getRepository(User);
+  const student = await repository.findOne({ where: { id: userId, role: UserRole.STUDENT } });
+  if (!student) {
+    throw new AppError(404, 'Student not found');
+  }
+
+  await AppDataSource.transaction(async (manager) => {
+    await manager.getRepository(LectureGrant).delete({ user: { id: userId } });
+    await manager.getRepository(Purchase).delete({ user: { id: userId } });
+    await manager.getRepository(Transaction).delete({ user: { id: userId } });
+    await manager.getRepository(TopupRequest).delete({ user: { id: userId } });
+    await manager.getRepository(Notification).delete({ user: { id: userId } });
+    await manager.getRepository(User).remove(student);
+  });
+
+  return mapUser(student);
+}
+
+export async function deleteTeacherByAdmin(teacherId: number) {
+  const repository = AppDataSource.getRepository(User);
+  const teacher = await repository.findOne({ where: { id: teacherId, role: UserRole.TEACHER } });
+  if (!teacher) throw new AppError(404, 'Teacher not found');
+
+  await AppDataSource.transaction(async (manager) => {
+    const courses = await manager.getRepository(Course).find({ where: { teacher: { id: teacherId } } });
+    for (const course of courses) {
+      const lectures = await manager.getRepository(Lecture).find({ where: { course: { id: course.id } } });
+      for (const lecture of lectures) {
+        if (lecture.storageFilename) await deleteStoredVideoFile(lecture.storageFilename);
+      }
+      await manager.getRepository(Lecture).remove(lectures);
+      const purchases = await manager.getRepository(Purchase).find({ where: { course: { id: course.id } } });
+      await manager.getRepository(Purchase).remove(purchases);
+      await manager.getRepository(Course).remove(course);
+    }
+    const payouts = await manager.getRepository(TeacherPayout).find({ where: { teacher: { id: teacherId } } });
+    await manager.getRepository(TeacherPayout).remove(payouts);
+    await manager.getRepository(User).remove(teacher);
+  });
+
+  return mapUser(teacher);
 }

@@ -50,6 +50,8 @@ import {
   grantLecturesToUser,
   revokeCourseGrant,
   revokeLectureGrant,
+  deleteStudentByAdmin,
+  deleteTeacherByAdmin,
 } from '../../modules/admin/service';
 import {
   approveCourseSwapRequest,
@@ -138,9 +140,10 @@ export async function settingsPage(req: Request, res: Response) {
 
 export async function updateMaintenanceAction(req: Request, res: Response) {
   const enabled = String(req.body.enabled) === 'true';
+  const firstLectureFree = String(req.body.first_lecture_free) === 'true';
   const message = typeof req.body.message === 'string' ? req.body.message.trim() : 'التطبيق قيد الصيانة حاليًا';
 
-  await setMaintenanceStatus({ enabled, message: enabled ? message : '' });
+  await setMaintenanceStatus({ enabled, first_lecture_free: firstLectureFree, message: enabled ? message : '' });
   setFlash(res, 'success', enabled ? 'تم تفعيل وضع الصيانة' : 'تم إلغاء وضع الصيانة');
   return res.redirect('/panel/admin/settings');
 }
@@ -634,4 +637,16 @@ export async function sendNotificationAction(req: Request, res: Response) {
 
 export async function statsRedirect(_req: Request, res: Response) {
   return res.redirect('/panel/admin/overview');
+}
+
+export async function deleteUserAction(req: Request, res: Response) {
+  await deleteStudentByAdmin(Number(req.params.id));
+  setFlash(res, 'success', 'تم حذف الطالب وكل بياناته المرتبطة');
+  return res.redirect('/panel/admin/users');
+}
+
+export async function deleteTeacherAction(req: Request, res: Response) {
+  await deleteTeacherByAdmin(Number(req.params.id));
+  setFlash(res, 'success', 'تم حذف المدرس وكافة الكورسات والمحاضرات المرتبطة به');
+  return res.redirect('/panel/admin/teachers');
 }
