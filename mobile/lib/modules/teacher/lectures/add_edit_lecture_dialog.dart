@@ -7,6 +7,8 @@ import 'package:get/get.dart';
 
 import '../../../app/theme/app_colors.dart';
 import '../../../data/models/lecture_model.dart';
+import '../../../data/providers/api_client.dart';
+import '../../../data/providers/teacher_provider.dart';
 import '../../../data/services/upload_manager.dart';
 import '../courses/teacher_courses_controller.dart';
 
@@ -180,6 +182,35 @@ void showTeacherLectureDialog(
           }
         }
 
+        // إعادة استخدام محاضرة سابقة: اختيار من قائمة محاضرات المعلم المنشورة
+        // ثم نسخها داخل الخادم إلى هذه المادة (بلا رفع ملف)
+        Future<void> openReusePicker() async {
+          final picked = await showModalBottomSheet<Map<String, dynamic>>(
+            context: dialogContext,
+            backgroundColor: AppColors.courseCard,
+            isScrollControlled: true,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            builder: (_) => const _ReusableLecturePicker(),
+          );
+          if (picked == null) return;
+          // ترتيب 0 (القيمة الافتراضية للحقل) يُترك للخادم ليأخذ ترتيب المصدر
+          final sortText = sortCtrl.text.trim();
+          final sortOrder = (sortText.isEmpty || sortText == '0')
+              ? null
+              : int.tryParse(sortText);
+          final ok = await ctrl.reuseLecture(
+            courseId,
+            (picked['id'] as num).toInt(),
+            title: titleCtrl.text.trim(),
+            sortOrder: sortOrder,
+          );
+          if (ok && dialogContext.mounted) {
+            Navigator.of(dialogContext).pop();
+          }
+        }
+
         Widget typeChip(String value, String label, IconData icon) {
           final sel = selectedType == value;
           return Expanded(
@@ -302,6 +333,15 @@ void showTeacherLectureDialog(
                       typeChip('TEXT', 'نص', Icons.article),
                     ],
                   ),
+                  if (!isEdit)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: openReusePicker,
+                        icon: const Icon(Icons.content_copy_rounded, size: 18),
+                        label: const Text('أو أعد استخدام محاضرة سابقة'),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   if (selectedType == 'VIDEO') ...[
                     if (videoPath == null) ...[
@@ -487,4 +527,159 @@ void showTeacherLectureDialog(
       },
     ),
   );
+}
+
+/// قائمة محاضرات المعلم المنشورة (كل المواد) لاختيار واحدة لإعادة استخدامها.
+/// تُعيد الخريطة الكاملة للمحاضرة المختارة عبر Navigator.pop.
+class _ReusableLecturePicker extends StatefulWidget {
+  const _ReusableLecturePicker();
+
+  @override
+  State<_ReusableLecturePicker> createState() => _ReusableLecturePickerState();
+}
+
+class _ReusableLecturePickerState extends State<_ReusableLecturePicker> {
+  late final Future<List<Map<String, dynamic>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future =
+        TeacherProvider(Get.find<ApiClient>()).reusableLectures().then((res) {
+      final data = res.data['data'];
+      if (data is List) {
+        return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+      return <Map<String, dynamic>>[];
+    });
+  }
+
+  static String _typeLabel(String type) => switch (type) {
+        'VIDEO' => 'فيديو',
+        'PDF' => 'PDF',
+        _ => 'نص',
+      };
+
+  static IconData _typeIcon(String type) => switch (type) {
+        'VIDEO' => Icons.videocam_outlined,
+        'PDF' => Icons.picture_as_pdf_outlined,
+        _ => Icons.article_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final caption = TextStyle(fontSize: 12, color: AppColors.textSecondary);
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.65,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('إعادة استخدام محاضرة سابقة',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary)),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    color: AppColors.textSecondary,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              Text(
+                'تُنسخ المحاضرة وملفها إلى هذه المادة — بلا رفع جديد',
+                style: caption,
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: FutureBuilder<List<Map<String, dynamic>>>(
+                  future: _future,
+                  builder: (context, snap) {
+                    if (snap.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snap.hasError) {
+                      return Center(
+                        child: Text('تعذّر تحميل المحاضرات السابقة',
+                            style: caption),
+                      );
+                    }
+                    final items = snap.data ?? const <Map<String, dynamic>>[];
+                    if (items.isEmpty) {
+                      return Center(
+                        child: Text('لا توجد محاضرات منشورة سابقة',
+                            style: caption),
+                      );
+                    }
+                    return ListView.separated(
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (_, i) {
+                        final l = items[i];
+                        final type = '${l['type'] ?? ''}';
+                        return Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => Navigator.of(context).pop(l),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 10),
+                              decoration: BoxDecoration(
+                                border:
+                                    Border.all(color: AppColors.cardBorder),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(_typeIcon(type),
+                                      color: AppColors.primary, size: 20),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${l['title'] ?? ''}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    AppColors.textPrimary)),
+                                        Text(
+                                          '${l['course_name'] ?? ''}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: caption,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(_typeLabel(type), style: caption),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

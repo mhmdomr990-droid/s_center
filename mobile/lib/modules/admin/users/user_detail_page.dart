@@ -138,6 +138,7 @@ class UserDetailPage extends StatelessWidget {
                                 roleLabel: roleLabel,
                                 isActive: isActive,
                                 isTeacher: isTeacher,
+                                isStudent: role == 'STUDENT',
                               ),
                     ),
                   ),
@@ -227,6 +228,7 @@ class UserDetailPage extends StatelessWidget {
     required String roleLabel,
     required bool isActive,
     required bool isTeacher,
+    required bool isStudent,
   }) {
     showModalBottomSheet<void>(
       context: context,
@@ -347,6 +349,18 @@ class UserDetailPage extends StatelessWidget {
                         ctrl.openLectureGrantSheet();
                       },
                     ),
+                    if (isStudent)
+                      _actionRow(
+                        icon: Icons.delete_forever_rounded,
+                        iconColor: AppColors.error,
+                        title: 'حذف الحساب نهائياً',
+                        subtitle: 'حذف الطالب وكل بياناته — لا يمكن التراجع',
+                        enabled: !busy,
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          ctrl.deleteStudent();
+                        },
+                      ),
                       ],
                     ],
                   );

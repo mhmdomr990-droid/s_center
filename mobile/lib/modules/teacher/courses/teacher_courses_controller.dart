@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_text_styles.dart';
 import '../../../data/providers/api_client.dart';
+import '../../../data/providers/api_exception.dart';
 import '../../../data/providers/catalog_provider.dart';
 import '../../../data/providers/teacher_provider.dart';
 import '../../../data/services/catalog_lookup.dart';
@@ -264,6 +265,29 @@ class TeacherCoursesController extends GetxController {
         _refreshCourseAfterUpload(courseId);
       }
       return ok;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /// إعادة استخدام محاضرة سابقة: الخادم ينسخ الملف داخلياً — لا رفع ولا UploadManager
+  Future<bool> reuseLecture(int courseId, int sourceLectureId,
+      {String? title, int? sortOrder}) async {
+    isSaving.value = true;
+    try {
+      await _teacherProvider.reuseLecture(courseId, sourceLectureId,
+          title: title, sortOrder: sortOrder);
+      Get.snackbar('نجاح', 'تم نسخ المحاضرة إلى المادة',
+          backgroundColor: const Color(0xFF43A047),
+          colorText: const Color(0xFFFFFFFF));
+      _refreshCourseAfterUpload(courseId);
+      return true;
+    } catch (e) {
+      Get.snackbar('خطأ',
+          apiErrorMessage(e, fallback: 'فشل إعادة استخدام المحاضرة'),
+          backgroundColor: const Color(0xFFE53935),
+          colorText: const Color(0xFFFFFFFF));
+      return false;
     } finally {
       isSaving.value = false;
     }

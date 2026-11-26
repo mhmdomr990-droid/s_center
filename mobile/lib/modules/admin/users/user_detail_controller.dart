@@ -9,6 +9,7 @@ import '../../../data/providers/api_exception.dart';
 import '../../../data/providers/catalog_provider.dart';
 import '../../../widgets/custom_text_field.dart';
 import '../../../utils/format.dart';
+import 'users_controller.dart';
 
 class UserDetailController extends GetxController {
   final AdminProvider _provider;
@@ -178,6 +179,51 @@ class UserDetailController extends GetxController {
 
     await _run(() => _provider.setUserActive(userId, isActive: next),
         success: next ? 'تم تفعيل الحساب' : 'تم تعطيل الحساب');
+  }
+
+  // حذف الطالب نهائياً: الخادم يحذف المنح والمشتريات والحركات وطلبات الشحن
+  // والإشعارات ثم الحساب — إجراء لا رجعة فيه
+  Future<void> deleteStudent() async {
+    final u = user.value;
+    if (u == null) return;
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('حذف الحساب نهائياً'),
+        content: Text(
+            'سيتم حذف حساب ${u['full_name']} نهائياً مع مشترياته وحركات محفظته '
+            'ومنحه وإشعاراته وطلبات الشحن.\n\n'
+            'لا يمكن التراجع عن هذا الإجراء.'),
+        actions: [
+          TextButton(
+              onPressed: () => Get.back(result: false),
+              child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Get.back(result: true),
+            child: const Text('حذف نهائي',
+                style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+      barrierDismissible: true,
+    );
+    if (confirmed != true) return;
+
+    busy.value = true;
+    try {
+      await _provider.deleteUser(userId);
+      if (Get.isRegistered<UsersController>()) {
+        await Get.find<UsersController>().load();
+      }
+      busy.value = false;
+      Get.back();
+      Get.snackbar('تم', 'تم حذف حساب الطالب نهائياً',
+          backgroundColor: Colors.green, colorText: Colors.white);
+    } catch (e) {
+      Get.snackbar('خطأ', apiErrorMessage(e, fallback: 'تعذّر حذف الحساب'),
+          backgroundColor: Colors.red, colorText: Colors.white);
+    } finally {
+      busy.value = false;
+    }
   }
 
   Future<void> resetDevice() async {

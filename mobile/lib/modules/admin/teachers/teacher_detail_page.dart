@@ -43,7 +43,25 @@ class TeacherDetailPage extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        Text(t['full_name'] ?? '', style: AppTextStyles.titleMedium),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(t['full_name'] ?? '',
+                                  style: AppTextStyles.titleMedium),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: ctrl.busy.value ? null : ctrl.editTeacher,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.edit_outlined,
+                                    size: 20, color: AppColors.primary),
+                              ),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 4),
                         Text('@${t['username'] ?? ''}', style: AppTextStyles.caption),
                         const SizedBox(height: 12),
@@ -65,6 +83,28 @@ class TeacherDetailPage extends StatelessWidget {
                       text: 'تسجيل دفعة',
                       icon: Icons.payments_outlined,
                       onPressed: ctrl.busy.value ? null : ctrl.addPayout,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            ctrl.busy.value ? null : ctrl.deleteTeacher,
+                        icon: const Icon(Icons.delete_forever_rounded,
+                            size: 20),
+                        label: const Text('حذف المعلم نهائياً'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 48),
+                          foregroundColor: AppColors.error,
+                          side: const BorderSide(
+                              color: AppColors.error, width: 1.2),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16),

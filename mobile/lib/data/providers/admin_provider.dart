@@ -104,6 +104,9 @@ class AdminProvider {
 
   Future<Response> resetUserDevice(int id) => _api.post('/admin/users/$id/reset-device');
 
+  // حذف طالب نهائياً (مع مشترياته وحركاته ومنحه) — STUDENT فقط وإلا 404
+  Future<Response> deleteUser(int id) => _api.delete('/admin/users/$id');
+
   Future<Response> adjustBalance(int id, {required String amount, required String description}) {
     return _api.post('/admin/users/$id/adjust-balance', data: {
       'amount': amount,
@@ -384,6 +387,23 @@ class AdminProvider {
       'password': password,
     });
   }
+
+  // تعديل بيانات معلم — الحقول غير المرسلة/الفارغة تبقى كما هي (PATCH جزئي)
+  Future<Response> updateTeacher(
+    int id, {
+    String? fullName,
+    String? username,
+    String? password,
+  }) {
+    final data = <String, dynamic>{};
+    if (fullName != null && fullName.isNotEmpty) data['full_name'] = fullName;
+    if (username != null && username.isNotEmpty) data['username'] = username;
+    if (password != null && password.isNotEmpty) data['password'] = password;
+    return _api.patch('/admin/teachers/$id', data: data);
+  }
+
+  // حذف معلم نهائياً: دوراته + محاضراتها وملفاتها + مشتريات طلابه + دفعاته
+  Future<Response> deleteTeacher(int id) => _api.delete('/admin/teachers/$id');
 
   Future<Response> teacherPayouts(int id) => _api.get('/admin/teachers/$id/payouts');
 

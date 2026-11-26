@@ -107,6 +107,24 @@ class TeacherProvider {
     }, cancelToken: cancelToken);
   }
 
+  // محاضرات المعلم المنشورة (مع course_name) لإعادة استخدامها في مادة أخرى
+  Future<Response> reusableLectures() {
+    return _api.get('/teacher/lectures/reusable');
+  }
+
+  // نسخ محاضرة سابقة داخل الخادم (بلا رفع ملف) — source_lecture_id بدل title/type
+  Future<Response> reuseLecture(
+    int courseId,
+    int sourceLectureId, {
+    String? title,
+    int? sortOrder,
+  }) {
+    final data = <String, dynamic>{'source_lecture_id': sourceLectureId};
+    if (title != null && title.isNotEmpty) data['title'] = title;
+    if (sortOrder != null) data['sort_order'] = sortOrder;
+    return _api.post('/teacher/courses/$courseId/lectures', data: data);
+  }
+
   Future<Response> updateLecture(
     int id, {
     String? title,

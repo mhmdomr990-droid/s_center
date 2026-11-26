@@ -4,7 +4,7 @@
 >
 > **File location:** `<repo-root>/AGENTS.md` (project root — the single source of truth)
 > **Mobile app root:** `mobile/` (Flutter)
-> **Last verified:** 2026-11-01
+> **Last verified:** 2026-11-26
 > **Maintenance rule:** see §13 — this file MUST be updated in the same session as any code change.
 
 ---
@@ -135,12 +135,12 @@ All entities extend `BaseColumns`: `id` (auto-increment PK), `created_at`, `upda
 - **CourseSwapRequest** — `student_id`, `old_purchase_id` (SET NULL), `old_course_id`, `new_course_id`, `old_teacher`/`new_teacher` + both shares (snapshots), `status`, `reason`, `admin_note`, `approved_by`/`approved_at`, `rejected_by`/`rejected_at`.
 - **LectureGrant** — **unique `(user_id, lecture_id)`**, `granted_by`, `granted_at`, **`revoked` bool (soft revoke; re-grant reactivates the same row)**.
 - **Notification** — `user_id`, `title` (≤180), `body`, `is_read`.
-- **AppSetting** — key/value. Keys: `maintenance_mode` (`'1'`/`'0'`), `maintenance_message`.
+- **AppSetting** — key/value. Keys: `maintenance_mode` (`'1'`/`'0'`), `maintenance_message`, **`first_lecture_free_all_courses`** (`'1'`/`'0'`, **default ON when the row is absent**).
 - **AuditLog** — `actor_id`, `action`, `entity_type`, `entity_id`, `metadata` (JSON string).
 - **IdempotencyKey** — unique index `(actor_id, key, route)`, `response_status`, `response_body`, `is_processing`.
 
 ### Access rule (single source of truth — `src/services/lectureAccess.ts`)
-A student can open a lecture **iff** they have a `Purchase` for the whole course **OR** an active (non-revoked) `LectureGrant` for that lecture. For students the whole publish chain must hold: specialization → course → lecture. Teachers: only their own courses (`course.teacher_id == user.id`). Admins: unrestricted.
+A student can open a lecture **iff** they have a `Purchase` for the whole course **OR** an active (non-revoked) `LectureGrant` for that lecture **OR** it is the course's **first published lecture** while `first_lecture_free_all_courses` is enabled (default ON). For students the whole publish chain must hold: specialization → course → lecture. Teachers: only their own courses (`course.teacher_id == user.id`). Admins: unrestricted.
 
 ---
 
@@ -232,7 +232,7 @@ Cookie `panel_token` (httpOnly, sameSite=strict, 7 days), same JWT secret, but *
 |---|---|---|
 | `GET /specializations` | **public** | published only, sorted by `sort_order, id` |
 | `GET /courses?specializationId&year` | Bearer | if `specializationId` omitted → uses the student's own specialization |
-| `GET /courses/:id/lectures` | Bearer | lock state + signed PDF urls |
+| `GET /courses/:id/lectures` | Bearer | lock state + signed PDF urls; **first published lecture is always unlocked** (see §8) |
 
 ```jsonc
 // GET /api/courses → 200
@@ -247,6 +247,9 @@ Cookie `panel_token` (httpOnly, sameSite=strict, 7 days), same JWT secret, but *
 // Locked lecture (student without access): url/content forced to null
 { "id": 31, "title": "مقدمة", "type": "VIDEO", "url": null, "content": null,
   "is_published": true, "sort_order": 0, "locked": true }
+// First published lecture (sort_order ASC) is unlocked for EVERY student:
+{ "id": 30, "title": "مقدمة", "type": "VIDEO", "url": null, "content": null,
+  "is_published": true, "sort_order": 0, "locked": false }
 // Unlocked lecture:
 { "id": 32, "title": "ملخص", "type": "PDF", "url": "/media/play/<HMAC-token-30min>",
   "content": null, "is_published": true, "sort_order": 1 }
@@ -326,8 +329,8 @@ Cookie `panel_token` (httpOnly, sameSite=strict, 7 days), same JWT secret, but *
 ### 7.6 Media — `/api` + `/media`
 | Method + Path | Who | Rate limit | Result |
 |---|---|---|---|
-| `POST /lectures/:id/stream-url` | any authed role (access re-checked) | 20/h | `{ "url": "/media/play/<token>" }` — valid **10 min** |
-| `POST /lectures/:id/download-url` | **STUDENT only** | 30/h | download url (below), audit-logged |
+| `POST /lectures/:id/stream-url` | any authed role (access re-checked) | 60/15min shared | `{ "url": "/media/play/<token>" }` — valid **10 min** |
+| `POST /lectures/:id/download-url` | **STUDENT only** | 60/15min shared | download url (below), audit-logged |
 | `GET /media/play/:token` | signed token, **no Bearer** | — | 200/206 stream, 403/404 on failure |
 | `GET /media/download/:token` | signed token | — | same + `Content-Disposition: attachment` |
 
@@ -363,7 +366,9 @@ Cookie `panel_token` (httpOnly, sameSite=strict, 7 days), same JWT secret, but *
 | `PATCH /courses/:id` | `{description}` only (≤5000, nullable) |
 | `GET /courses/:id/lectures` | **all** lectures incl. unpublished |
 | `GET /courses/:id/preview` | published lectures only |
-| `POST /courses/:id/lectures` | **multipart** field `video` + body → 201 lecture |
+| `GET /lectures/reusable` | teacher's **published** lectures in **all** their courses → `[{id, course_id, course_name, title, type, url, content, is_published, sort_order, created_by, created_at, updated_at}]` |
+| `GET /lectures/published` | alias of `GET /courses/:id/lectures` (reads `req.params.id` → `NaN`; **do not use** — prefer `/courses/:id/lectures`) |
+| `POST /courses/:id/lectures` | **multipart** field `video` + body → 201 lecture · **or JSON `{source_lecture_id, title?, sort_order?}`** to copy a published lecture (file copied server-side, `is_published: true`) |
 | `PATCH /lectures/:id` | multipart optional `video` + partial body |
 | `PATCH /lectures/:id/published` | `{is_published}` |
 | `DELETE /lectures/:id` | permanent + stored file removed |
@@ -371,12 +376,21 @@ Cookie `panel_token` (httpOnly, sameSite=strict, 7 days), same JWT secret, but *
 
 ```jsonc
 // Lecture object returned by teacher/admin endpoints
-{ "id": 32, "course_id": 7, "title": "ملخص", "type": "PDF", "url": null,
-  "content": null, "is_published": true, "sort_order": 1,
+{ "id": 32, "course_id": 7, "course_name": "التفاضل", "title": "ملخص", "type": "PDF",
+  "url": null, "content": null, "is_published": true, "sort_order": 1,
   "created_by": 4, "created_at": "...", "updated_at": "..." }
+// NOTE: admin lecture items additionally include "course_teacher_id" (nullable).
 ```
-Lecture body schema: `{title(1–150), type:'VIDEO'|'PDF'|'TEXT', url?, content?, sort_order?}`.
+Lecture body schema: `{title(1–150), type:'VIDEO'|'PDF'|'TEXT', url?, content?, sort_order?}` **or** `{source_lecture_id}`.
 Type↔file rules: **VIDEO** ⇒ file required, `url` forbidden, `.pdf` file rejected · **PDF** ⇒ `.pdf` file **or** url · **TEXT** ⇒ no file. On any error the freshly uploaded file is deleted.
+
+```jsonc
+// POST /api/teacher/courses/9/lectures  (JSON, no file) — reuse a previous lecture
+{ "source_lecture_id": 32, "sort_order": 3 }   // title optional → defaults to source title
+// → 201 — a NEW lecture in course 9; the stored file is copied server-side
+// 404 if the source is missing/unpublished/not owned: 'المحاضرة المصدر غير موجودة أو غير منشورة أو ليست ضمن كورس مخصص لك'
+// 500 'تعذر نسخ ملف المحاضرة المخزن' when the file copy fails
+```
 
 ### 7.9 Admin — `/api/admin` (all: `requireRole(ADMIN)`; bypass the maintenance gate)
 | Group | Endpoints |
@@ -387,11 +401,11 @@ Type↔file rules: **VIDEO** ⇒ file required, `url` forbidden, `.pdf` file rej
 | Lectures | `GET/POST /lectures`, `GET/PATCH/DELETE /lectures/:id`, `PATCH /lectures/:id/published` (POST/PATCH accept multipart `video`) |
 | Top-ups | `GET /topup-requests?status&page&limit`, `GET /topup-requests/:id`, `POST /topup-requests/:id/approve`, `POST /topup-requests/:id/reject` `{reason(1–1000)!}` |
 | Swaps | `GET /course-swap-requests` (**pending only**), `POST .../approve` `{admin_note?}`, `POST .../reject` `{reason?}` |
-| Users | `GET /users?search&role&is_active&is_test&page&limit`, `GET /users/:id` (+`purchases_count`, `last_topups`), `GET /users/:id/transactions`, `GET /users/:id/purchases` |
+| Users | `GET /users?search&role&is_active&is_test&page&limit`, `GET /users/:id` (+`purchases_count`, `last_topups`), `GET /users/:id/transactions`, `GET /users/:id/purchases`, **`DELETE /users/:id`** (STUDENT only → permanent, see §8) |
 | User actions | `PATCH /users/:id/active`, `PATCH /users/:id/profile` (student name/phone/spec, below), `POST /users/:id/reset-device`, `POST /users/:id/adjust-balance` (+Idempotency-Key), `POST /users/:id/reset-password` |
 | Grants | `POST /users/:id/grant-course` `{course_id}`, `DELETE /users/:id/grant-course`, `POST /users/:userId/grant-lecture/:lectureId`, `POST /users/:userId/grant-lectures` `{lecture_ids}`, `POST /users/:userId/revoke-lecture-grant/:lectureId`, `GET /users/:userId/lecture-grants` |
-| Teachers | `POST /teachers`, `GET /teachers`, `GET/PATCH /teachers/:id`, `POST/GET /teachers/:id/payouts` (+Idempotency-Key on POST) |
-| Misc | `POST /admins`, `POST /notifications` `{all:true,...}` or `{user_id,...}`, `GET/PATCH /settings/maintenance`, `GET /purchases` (global history) |
+| Teachers | `POST /teachers`, `GET /teachers`, `GET/PATCH /teachers/:id` (PATCH `{username?, full_name?, password?, is_active?}` — partial, 404 if not a TEACHER, 409 username taken), `POST/GET /teachers/:id/payouts` (+Idempotency-Key on POST), **`DELETE /teachers/:id`** (permanent, see §8) |
+| Misc | `POST /admins`, `POST /notifications` `{all:true,...}` or `{user_id,...}`, `GET/PATCH /settings/maintenance` `{maintenance, first_lecture_free, message}`, `GET /purchases` (global history) |
 | Stats | `GET /stats/overview`, `/stats/sales?days`, `/stats/top-courses?limit`, `/stats/by-specialization`, `/stats/teachers` (all accept `from`/`to` ISO datetime) |
 
 ```jsonc
@@ -417,6 +431,16 @@ Type↔file rules: **VIDEO** ⇒ file required, `url` forbidden, `.pdf` file rej
 } }
 ```
 > Admin error highlights: 400 grant specialization mismatch ("Course specialization does not match student specialization") · 409 already has access · 400 "Balance cannot go below zero" · 400 "Payout amount exceeds remaining balance" · 400 top-up not pending · 400/409 swap no longer pending.
+
+```jsonc
+// DELETE /api/admin/users/12 → 200 (same shape as mapUser; STUDENT only → else 404 'Student not found')
+// DELETE /api/admin/teachers/4 → 200 (same shape as mapUser; TEACHER only → else 404 'Teacher not found')
+{ "success": true, "data": {
+    "id": 12, "username": "ahmad", "full_name": "أحمد", "phone": "0999123456",
+    "role": "STUDENT", "specialization_id": 3, "specialization_name": "الهندسة المدنية",
+    "is_active": true, "balance": "1500.00", "created_at": "...", "updated_at": "..."
+} }
+```
 
 ```jsonc
 // PATCH /api/admin/users/12/profile  (STUDENT only — 404 'Student not found' otherwise)
@@ -457,6 +481,16 @@ All earnings = `SUM(purchase.teacher_share)` grouped by **`purchase.teacher_id`*
 - **Course grant**: student's specialization **must match** the course's (this check does **not** exist on the paid path), `source=GRANTED`, `pricePaid/teacherShare='0.00'`.
 - **Lecture grant**: 409 if the student already owns the whole course or holds an active grant; a **revoked** grant is reactivated (row reused) rather than re-inserted; revoke is a soft flag.
 
+### First lecture free (`src/services/lectureAccess.ts`)
+- `findStudentAccessibleLectureIds` adds the course's **first published lecture** (`isPublished=true`, `order: sortOrder ASC, id ASC`) to the accessible set when `AppSetting.first_lecture_free_all_courses` is enabled — **default ON when the row is absent** (`isFirstLectureFreeEnabled`).
+- Because `hasStudentLectureAccess` delegates to it, the free first lecture works in **listing (`locked:false`), streaming (`/lectures/:id/stream-url` → `/media/play/:token`) and downloading (`/lectures/:id/download-url`)**.
+- Toggled **only from the web panel** (`PATCH /api/admin/settings/maintenance {enabled, first_lecture_free, message}`); the Flutter app has no settings screen for it.
+
+### Admin deletions (permanent, no audit/undo)
+- `DELETE /admin/users/:id` → **STUDENT only** (404 `'Student not found'` otherwise). In one transaction deletes `LectureGrant`, `Purchase`, `Transaction`, `TopupRequest`, `Notification` rows of the user, then the `User`. Returns `mapUser(student)`.
+- `DELETE /admin/teachers/:id` → **TEACHER only** (404 `'Teacher not found'`). In one transaction: for every course owned by the teacher → delete each lecture's stored file, delete the lectures, delete **all student purchases of that course**, delete the course; then delete the teacher's `TeacherPayout` rows and the `User`. Returns `mapUser(teacher)`.
+- ⚠️ Both are destructive with **no restore path**; the teacher one also destroys students' paid access and video files. Confirmation dialogs must say so explicitly.
+
 ### Audit actions emitted
 `COURSE_SWAP_REQUESTED|APPROVED|REJECTED`, `GRANT_COURSE`, `REVOKE_GRANT`, `GRANT_LECTURE`, `REACTIVATE_LECTURE_GRANT`, `REVOKE_LECTURE_GRANT`, `COURSE_TEACHER_REASSIGNED`, `LECTURE_DOWNLOAD_URL_ISSUED`.
 
@@ -482,6 +516,10 @@ Pessimistic row locks (`pessimistic_write`) inside `AppDataSource.transaction` o
 - **Notifications:** 30s polling for `unread_count`.
 - **Profile name edit (student):** edit icon next to the name in `ProfilePage` → `PATCH /auth/profile {"full_name"}` (2–120 validated client-side), then refreshes `/auth/me` and syncs the cached `AuthController.user`. The home greeting (`HomeController.userName`) is bound **reactively** to `AuthController.user` via `ever()` (fallback: storage read) — it updates immediately after a name change with no reload; tabs live in an `IndexedStack`, so `onInit()` never re-runs.
 - **Admin student profile edit:** actions sheet in `UserDetailPage` (STUDENT only) → "تعديل بيانات الطالب" dialog (name + phone + specialization, "بدون تخصص" option) → `PATCH /admin/users/:id/profile`; empty phone/spec clears them (mirrors the /panel form).
+- **Admin deletions (app):** `UserDetailPage` actions sheet (STUDENT only) → red "حذف الحساب نهائياً" → confirm dialog listing what is destroyed → `DELETE /admin/users/:id` → reloads `UsersController` then `Get.back()`. `TeacherDetailPage` has a red outlined "حذف المعلم نهائياً" button → confirm dialog warns about courses/lecture files/student purchases/payouts → `DELETE /admin/teachers/:id` → reloads `TeachersController` then `Get.back()`. Both use `AdminProvider.deleteUser/deleteTeacher`; errors via `apiErrorMessage`.
+- **Admin teacher edit (app):** pencil icon next to the teacher name in `TeacherDetailPage` → "تعديل بيانات المعلم" dialog (full name required 2–120; username optional 3–30 `^[a-z0-9_]+$`, only sent when changed; new password optional ≥8) → `AdminProvider.updateTeacher()` → `PATCH /admin/teachers/:id` (partial) → `load()` + `TeachersController.load()`. 409 → "اسم المستخدم مستخدم مسبقاً". **The teacher cannot edit their own name in the app** (only the admin can; `PATCH /auth/profile` would allow it but the teacher account page has no such UI).
+- **Teacher lecture reuse (app):** in `add_edit_lecture_dialog.dart` (add mode only) a link "أو أعد استخدام محاضرة سابقة" opens `_ReusableLecturePicker` (`GET /teacher/lectures/reusable`) showing title • `course_name` • type; picking one calls `TeacherCoursesController.reuseLecture(courseId, sourceLectureId, title?, sortOrder?)` → `POST /teacher/courses/:id/lectures {source_lecture_id}` (JSON, **no `UploadManager`**, no file), then closes the dialog. Server copies the stored file and marks the copy `is_published: true`.
+- **First lecture free (app):** works with **zero Flutter changes** — the server returns `locked: false` for the first published lecture, `course_detail_page.dart` already shows the `مجانية` badge for any unlocked lecture the student doesn't own, and playback/download go through the same access check.
 - **Swap balance pre-check (student):** `swap_sheet.dart` shows the signed price delta (`newPrice − pricePaid`, **BigInt cents**) in both directions: `+X` (charged — button disabled if `X > balance`, balance fetched live from `GET /wallet`) or `−X (سيُضاف إلى رصيدك بعد الموافقة)` (refunded — matches backend: refund only when original source is `PURCHASED`). **Granted courses cannot be swapped:** the sheet skips loading alternatives, shows `المادة منحة — لا يمكن تبديلها، راجع الإدارة` and keeps the send button visible but disabled (client-side only — the API itself does not reject swap requests for grants). `PurchaseModel` carries `source` (`PURCHASED`/`GRANTED`) + `isGranted` for this.
 - **Admin swap approve dialog:** shows the student's current balance (fetched via `GET /admin/users/:id`) before confirmation; list reloads after both success and failure.
 - ⚠️ **Known workaround in the app:** `AdminProvider.createStudent()` posts to `${origin}/panel/admin/students` with **forged panel cookies** (`panel_token` + a fake 48-hex `panel_csrf_token` + `x-csrf-token`), expects 302, and parses the `panel_flash` Set-Cookie — because there is **no admin "create student" endpoint under `/api`**. Preserve this or add a proper endpoint before changing it.
