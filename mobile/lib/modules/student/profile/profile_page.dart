@@ -97,6 +97,9 @@ class ProfilePage extends StatelessWidget {
                               ),
                               if (user?.isTeacher == true) ...[
                                 const SizedBox(height: 8),
+                                // سطران بدل Row واحد — كل إحصاء بعرض كامل
+                                // (كان السطر أحاديًا فيتنافس النصان ويُقصّ
+                                //  آخره: الكلمة العربية "أرباح" هي أول الضحية)
                                 Row(
                                   children: [
                                     const Icon(Icons.school_rounded,
@@ -113,13 +116,19 @@ class ProfilePage extends StatelessWidget {
                                                 fontWeight: FontWeight.w600),
                                           )),
                                     ),
-                                    const SizedBox(width: 16),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
                                     const Icon(Icons.payments_outlined,
                                         color: Colors.white70, size: 16),
                                     const SizedBox(width: 6),
                                     Flexible(
                                       child: Obx(() => Text(
-                                            '${ctrl.teacherTotalEarned.value} SYP أرباح',
+                                            // "أرباح" أولاً: إن قُصّ السطر
+                                            // يومًا فلتكن الكلمة العربية هي البداية
+                                            'أرباح: ${ctrl.teacherTotalEarned.value} SYP',
                                             overflow: TextOverflow.ellipsis,
                                             maxLines: 1,
                                             style: GoogleFonts.cairo(

@@ -315,6 +315,30 @@ class UserDetailPage extends StatelessWidget {
                       ctrl.resetPassword();
                     },
                   ),
+                  if (isTeacher) ...[
+                    _actionRow(
+                      icon: Icons.edit_outlined,
+                      iconColor: AppColors.primary,
+                      title: 'تعديل بيانات المعلم',
+                      subtitle: 'الاسم واسم المستخدم وكلمة المرور',
+                      enabled: !busy,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        ctrl.editTeacherProfile();
+                      },
+                    ),
+                    _actionRow(
+                      icon: Icons.delete_forever_rounded,
+                      iconColor: AppColors.error,
+                      title: 'حذف المعلم نهائياً',
+                      subtitle: 'دوراته وملفاته ومشتريات طلابه — لا تراجع',
+                      enabled: !busy,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        ctrl.deleteTeacher();
+                      },
+                    ),
+                  ],
                   if (!isTeacher) ...[
                     _actionRow(
                       icon: Icons.edit_outlined,

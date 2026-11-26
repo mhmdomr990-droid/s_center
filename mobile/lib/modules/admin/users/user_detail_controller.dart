@@ -9,6 +9,7 @@ import '../../../data/providers/api_exception.dart';
 import '../../../data/providers/catalog_provider.dart';
 import '../../../widgets/custom_text_field.dart';
 import '../../../utils/format.dart';
+import '../edit_teacher_action.dart';
 import 'users_controller.dart';
 
 class UserDetailController extends GetxController {
@@ -226,6 +227,54 @@ class UserDetailController extends GetxController {
     }
   }
 
+  // حذف معلم نهائياً (حساب TEACHER فقط): دوراته ومحاضراتها وملفات الفيديو
+  // + مشتريات الطلاب في دوراته + سجل دفعاته — نفس تحذير صفحة تفاصيل المعلم
+  Future<void> deleteTeacher() async {
+    final u = user.value;
+    if (u == null) return;
+    final coursesCount = teacherCourses.length;
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('حذف المعلم نهائياً'),
+        content: Text(
+            'سيتم حذف حساب ${u['full_name']} نهائياً مع:\n'
+            '${coursesCount > 0 ? '• كل دوراته ($coursesCount) ومحاضراتها وملفات الفيديو\n' : '• كل دوراته ومحاضراتها وملفات الفيديو\n'}'
+            '• مشتريات الطلاب في هذه الدورات\n'
+            '• سجل دفعاته\n\n'
+            'لا يمكن التراجع عن هذا الإجراء.'),
+        actions: [
+          TextButton(
+              onPressed: () => Get.back(result: false),
+              child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Get.back(result: true),
+            child: const Text('حذف نهائي',
+                style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+      barrierDismissible: true,
+    );
+    if (confirmed != true) return;
+
+    busy.value = true;
+    try {
+      await _provider.deleteTeacher(userId);
+      if (Get.isRegistered<UsersController>()) {
+        await Get.find<UsersController>().load();
+      }
+      busy.value = false;
+      Get.back();
+      Get.snackbar('تم', 'تم حذف حساب المعلم نهائياً',
+          backgroundColor: Colors.green, colorText: Colors.white);
+    } catch (e) {
+      Get.snackbar('خطأ', apiErrorMessage(e, fallback: 'تعذّر حذف المعلم'),
+          backgroundColor: Colors.red, colorText: Colors.white);
+    } finally {
+      busy.value = false;
+    }
+  }
+
   Future<void> resetDevice() async {
     final u = user.value;
     if (u == null) return;
@@ -353,6 +402,29 @@ class UserDetailController extends GetxController {
     } catch (e) {
       Get.snackbar('خطأ', apiErrorMessage(e, fallback: 'تعذر تحديث بيانات الطالب'),
           backgroundColor: Colors.red, colorText: Colors.white);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  // تعديل بيانات معلم من ورقة الإجراءات (حساب TEACHER فقط) —
+  // الحوار المشترك نفسه الموجود في صفحة تفاصيل المعلم
+  Future<void> editTeacherProfile() async {
+    final u = user.value;
+    if (u == null) return;
+    busy.value = true;
+    try {
+      final ok = await editTeacherDialog(
+        teacherId: userId,
+        teacher: u,
+        provider: _provider,
+      );
+      if (ok) {
+        await load();
+        if (Get.isRegistered<UsersController>()) {
+          await Get.find<UsersController>().load();
+        }
+      }
     } finally {
       busy.value = false;
     }

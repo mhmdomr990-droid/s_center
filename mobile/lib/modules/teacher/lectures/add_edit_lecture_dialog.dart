@@ -37,6 +37,8 @@ void showTeacherLectureDialog(
   Uint8List? videoBytes;
   String? videoName;
   double videoSize = 0;
+  // محاضرة مصدر مختارة لإعادة الاستخدام — تُنسخ على الخادم عند الضغط «حفظ» فقط
+  Map<String, dynamic>? reuseSource;
   String? pdfPath;
   Uint8List? pdfBytes;
   String? pdfName;
@@ -108,6 +110,26 @@ void showTeacherLectureDialog(
           final url = urlCtrl.text.trim();
           final content = contentCtrl.text.trim();
           final sortOrder = int.tryParse(sortCtrl.text.trim());
+
+          // إعادة استخدام محاضرة سابقة: لا يُرسل شيء للخادم قبل «حفظ»
+          // — عند الحفظ فقط يُنسخ المصدر داخل هذه المادة (بلا ملف/نوع)
+          if (reuseSource != null) {
+            final sortText = sortCtrl.text.trim();
+            final reuseSort = (sortText.isEmpty || sortText == '0')
+                ? null
+                : int.tryParse(sortText);
+            final ok = await ctrl.reuseLecture(
+              courseId,
+              (reuseSource!['id'] as num).toInt(),
+              title: title, // فارغ = الخادم يأخذ عنوان المصدر
+              sortOrder: reuseSort,
+            );
+            if (ok && dialogContext.mounted) {
+              Navigator.of(dialogContext).pop();
+            }
+            return;
+          }
+
           if (title.isEmpty) {
             err('أدخل عنوان المحاضرة');
             return;
@@ -182,8 +204,8 @@ void showTeacherLectureDialog(
           }
         }
 
-        // إعادة استخدام محاضرة سابقة: اختيار من قائمة محاضرات المعلم المنشورة
-        // ثم نسخها داخل الخادم إلى هذه المادة (بلا رفع ملف)
+        // إعادة استخدام محاضرة سابقة: الاختيار يُحفظ محلياً فقط —
+        // النسخ على الخادم يحدث عند الضغط «حفظ» (submit أعلاه)
         Future<void> openReusePicker() async {
           final picked = await showModalBottomSheet<Map<String, dynamic>>(
             context: dialogContext,
@@ -194,21 +216,8 @@ void showTeacherLectureDialog(
             ),
             builder: (_) => const _ReusableLecturePicker(),
           );
-          if (picked == null) return;
-          // ترتيب 0 (القيمة الافتراضية للحقل) يُترك للخادم ليأخذ ترتيب المصدر
-          final sortText = sortCtrl.text.trim();
-          final sortOrder = (sortText.isEmpty || sortText == '0')
-              ? null
-              : int.tryParse(sortText);
-          final ok = await ctrl.reuseLecture(
-            courseId,
-            (picked['id'] as num).toInt(),
-            title: titleCtrl.text.trim(),
-            sortOrder: sortOrder,
-          );
-          if (ok && dialogContext.mounted) {
-            Navigator.of(dialogContext).pop();
-          }
+          if (picked == null || !dialogContext.mounted) return;
+          setState(() => reuseSource = picked);
         }
 
         Widget typeChip(String value, String label, IconData icon) {
@@ -339,7 +348,59 @@ void showTeacherLectureDialog(
                       child: TextButton.icon(
                         onPressed: openReusePicker,
                         icon: const Icon(Icons.content_copy_rounded, size: 18),
-                        label: const Text('أو أعد استخدام محاضرة سابقة'),
+                        label: Text(reuseSource == null
+                            ? 'أو أعد استخدام محاضرة سابقة'
+                            : 'تغيير المحاضرة المختارة'),
+                      ),
+                    ),
+                  // معاينة الاختيار — لا نسخ للخادم إلا عند الضغط «حفظ»
+                  if (!isEdit && reuseSource != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.primary),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.content_copy_rounded,
+                              size: 16, color: AppColors.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('سيتم نسخ: ${reuseSource!['title'] ?? ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13)),
+                                Text(
+                                  '${reuseSource!['course_name'] ?? ''} • '
+                                  '${reuseSource!['type'] == 'VIDEO'
+                                      ? 'فيديو'
+                                      : reuseSource!['type'] == 'PDF'
+                                          ? 'PDF'
+                                          : 'نص'} — يُنفَّذ عند حفظ المحاضرة',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            color: AppColors.textSecondary,
+                            tooltip: 'إلغاء الاختيار',
+                            onPressed: () => setState(() => reuseSource = null),
+                          ),
+                        ],
                       ),
                     ),
                   const SizedBox(height: 12),
